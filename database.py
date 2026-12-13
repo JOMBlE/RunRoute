@@ -38,3 +38,22 @@ def get_user_workouts(user_id):
     rows = cursor.fetchall()
     conn.close()
     return rows
+def save_road(user_id, route_data, distance_km, elevation_gain):
+    """Сохраняет построенный маршрут в базу"""
+    conn = sqlite3.connect(DB_NAME)
+    cursor = conn.cursor()
+    cursor.execute(
+        "INSERT INTO saved_roads (user_id, route_data, distance_km, elevation_gain) VALUES (?, ?, ?, ?)",
+        (user_id, str(route_data), distance_km, elevation_gain)
+    )
+    conn.commit()
+    conn.close()
+
+def get_saved_roads(user_id):
+    """Достаёт все сохранённые маршруты пользователя"""
+    conn = sqlite3.connect(DB_NAME)
+    cursor = conn.cursor()
+    cursor.execute("SELECT id, route_data, distance_km, elevation_gain FROM saved_roads WHERE user_id = ?", (user_id,))
+    rows = cursor.fetchall()
+    conn.close()
+    return rows
