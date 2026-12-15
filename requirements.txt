@@ -1,7 +1,8 @@
-OSMnx
-    geopandas
-    networkx
-    numpy
-    pandas
-    requests
-    shapely
+streamlit>=1.32
+streamlit-folium>=0.18
+folium>=0.16
+osmnx>=1.9,<3
+networkx>=3.1
+requests>=2.31
+plotly>=5.18
+scikit-learn>=1.3
