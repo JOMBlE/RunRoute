@@ -7,7 +7,7 @@ import requests
 API_URL = "https://api.opentopodata.org/v1/srtm90m"
 FALLBACK_URL = "https://api.open-elevation.com/api/v1/lookup"
 CACHE_PATH = Path(__file__).resolve().parent / "data" / "elevation_cache.json"
-REQUEST_TIMEOUT = (8.0, 20.0)
+REQUEST_TIMEOUT = (5.0, 15.0)
 RETRY_COUNT = 1
 RETRY_DELAY_SEC = 1.0
 
@@ -141,11 +141,39 @@ def get_routes_elevations(routes, max_samples=30):
         _save_cache(cache)
 
     outputs = []
-    for length, keys in route_samples:
+    for route, (length, keys) in zip(routes, route_samples):
         sampled = [cache.get(key) for key in keys]
-        if not any(value is not None for value in sampled):
-            outputs.append(([None] * length, source, list(errors)))
+
+        unique_keys = list(dict.fromkeys(keys))
+        valid_keys = [key for key in unique_keys if cache.get(key) is not None]
+        requested_count = len(unique_keys)
+        available_count = len(valid_keys)
+        coverage = available_count / requested_count if requested_count else 0.0
+
+        route["elevation_samples_available"] = available_count
+        route["elevation_samples_requested"] = requested_count
+        route["elevation_coverage"] = round(coverage, 3)
+
+        required_count = min(3, requested_count)
+        enough_data = (
+            requested_count >= 2
+            and available_count >= required_count
+            and coverage >= 0.5
+        )
+
+        if not enough_data:
+            route["elevation_status"] = "unavailable" if available_count == 0 else "insufficient"
+            details = list(errors)
+            if available_count:
+                details.append(
+                    "Получено недостаточно данных о высоте: "
+                    f"{available_count} из {requested_count} контрольных точек "
+                    f"({coverage:.0%}). Профиль и сложность не рассчитывались."
+                )
+            outputs.append(([None] * length, source, details))
             continue
+
+        route["elevation_status"] = "available"
         filled = _interpolate(sampled)
         if length <= 1:
             full = filled[:1]

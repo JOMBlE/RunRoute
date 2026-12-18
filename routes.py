@@ -19,7 +19,7 @@ DIFFICULTY_LABELS = {
     "Лёгкая": "Преимущественно ровный маршрут",
     "Средняя": "Умеренные перепады высот",
     "Сложная": "Выраженные подъёмы и спуски",
-    "Автоматически": "Подбор по тестовым тренировкам",
+    "Автоматически": "Подбор по истории выбранного пользователя",
 }
 
 
@@ -204,8 +204,68 @@ def _select_diverse_routes(results, max_routes=3):
     return selected
 
 
+def _apply_difficulty_preferences(selected, difficulty, preferred_difficulty, target_km):
+    """Apply manual or personal difficulty preferences without guessing missing data."""
+    if difficulty in ("Лёгкая", "Средняя", "Сложная"):
+        known = [r for r in selected if not r.get("elevation_unavailable")]
+        unknown = [r for r in selected if r.get("elevation_unavailable")]
+        matching = [r for r in known if r.get("difficulty") == difficulty]
+        if matching:
+            return matching
+        if known:
+            for route in known:
+                route["difficulty_warning"] = (
+                    f"Не найдено вариантов с выбранной сложностью «{difficulty}». "
+                    "Среди маршрутов с доступными данными о высотах показаны ближайшие варианты."
+                )
+            for route in unknown:
+                route["difficulty_note"] = "Сложность этого маршрута не определена: данные о высотах недоступны."
+        else:
+            for route in selected:
+                route["difficulty_note"] = "Сложность нельзя проверить: данные о высотах недоступны."
+        return selected
+
+    if difficulty == "Автоматически" and preferred_difficulty in ("Лёгкая", "Средняя", "Сложная"):
+        level_order = {"Лёгкая": 0, "Средняя": 1, "Сложная": 2}
+        known = [
+            r for r in selected
+            if not r.get("elevation_unavailable") and r.get("difficulty") in level_order
+        ]
+        known_ids = {id(route) for route in known}
+        unknown = [r for r in selected if id(r) not in known_ids]
+        known.sort(key=lambda route: (
+            0 if route.get("difficulty") == preferred_difficulty else 1,
+            abs(level_order.get(route.get("difficulty"), 3) - level_order[preferred_difficulty]),
+            abs(route.get("distance_km", target_km) - target_km),
+        ))
+        selected = known + unknown
+
+        if not known:
+            for route in selected:
+                route["difficulty_note"] = (
+                    f"Типичная сложность выбранного профиля — «{preferred_difficulty}», "
+                    "но сложность маршрута не определена, поскольку сервисы высот "
+                    "не предоставили данные о рельефе."
+                )
+        elif not any(route.get("difficulty") == preferred_difficulty for route in known):
+            note = (
+                f"Для выбранного профиля типичный уровень рельефа — «{preferred_difficulty}», "
+                "но среди маршрутов с загруженными данными о высотах точного совпадения нет. "
+                "Показаны ближайшие варианты."
+            )
+            for route in known:
+                route["difficulty_warning"] = note
+            for route in unknown:
+                route["difficulty_note"] = "Сложность этого маршрута не определена: данные о высотах недоступны."
+
+        for route in selected:
+            route["personal_difficulty_target"] = preferred_difficulty
+    return selected
+
+
 def generate_routes(latitude, longitude, target_km, difficulty="Автоматически",
-                    avg_speed_kmh=9.0, max_routes=3, stage_callback=None):
+                    avg_speed_kmh=9.0, max_routes=3, stage_callback=None,
+                    preferred_difficulty=None):
     def report(message):
         if stage_callback:
             stage_callback(message)
@@ -288,29 +348,34 @@ def generate_routes(latitude, longitude, target_km, difficulty="Автомати
         if not route["elevation_unavailable"]:
             route["elevation_gain_m"] = calculate_elevation_gain(alts)
             route["difficulty"] = _difficulty_score(route["elevation_gain_m"], route["distance_km"]) or "Не определена"
+            route["difficulty_status"] = "calculated"
         else:
             route["elevation_gain_m"] = None
-            route["difficulty"] = "Не определена (нет данных о высотах)"
+            route["difficulty"] = "Не определена"
+            route["difficulty_status"] = "unknown"
 
-    if any(route.get("elevation_unavailable") for route in selected):
-        report("Предупреждение: сервисы высот не ответили. Маршруты построены, но профиль и набор высоты временно недоступны.")
+    unavailable_count = sum(
+        1 for route in selected if route.get("elevation_status") == "unavailable"
+    )
+    insufficient_count = sum(
+        1 for route in selected if route.get("elevation_status") == "insufficient"
+    )
+    if unavailable_count:
+        report(
+            f"Для {unavailable_count} маршрутов сервисы высот не вернули данные. "
+            "Маршруты построены; набор высоты и сложность для них не определены."
+        )
+    if insufficient_count:
+        report(
+            f"Для {insufficient_count} маршрутов получено недостаточно контрольных точек высоты. "
+            "Профиль и сложность не рассчитывались."
+        )
 
 
 
-    if difficulty in ("Лёгкая", "Средняя", "Сложная"):
-        known = [r for r in selected if not r.get("elevation_unavailable")]
-        matching = [r for r in known if r.get("difficulty") == difficulty]
-        if matching:
-            selected = matching
-        elif known:
-            for route in selected:
-                route["difficulty_warning"] = (
-                    f"Не найдено вариантов с выбранной сложностью «{difficulty}». "
-                    "Показаны ближайшие доступные варианты; проверьте фактический рельеф."
-                )
-        else:
-            for route in selected:
-                route["difficulty_warning"] = "Сложность нельзя проверить без данных о высотах."
+    selected = _apply_difficulty_preferences(
+        selected, difficulty, preferred_difficulty, target_km
+    )
 
     report(f"Готово: найдено вариантов — {len(selected)}.")
     return selected

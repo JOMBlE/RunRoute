@@ -2,6 +2,9 @@ __pycache__/
 *.py[cod]
 *.pyo
 
+user_analytics.json
+elevation_cache.json
+
 .venv/
 venv/
 env/

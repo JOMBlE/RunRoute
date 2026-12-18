@@ -1,4 +1,3 @@
-
 import json
 import sqlite3
 from config import DB_PATH, BASE_DIR
@@ -71,7 +70,7 @@ def save_road(user_id, route_data, distance_km, elevation_gain):
                 int(user_id),
                 json.dumps(route_data, ensure_ascii=False),
                 float(distance_km),
-                float(elevation_gain or 0),
+                float(elevation_gain) if elevation_gain is not None else None,
             ),
         )
         return cur.lastrowid
@@ -81,6 +80,6 @@ def get_saved_roads(user_id):
     with _connect() as conn:
         return conn.execute(
             """SELECT id, route_data, distance_km, elevation_gain
-               FROM saved_roads WHERE user_id = ?""",
+               FROM saved_roads WHERE user_id = ? ORDER BY id DESC""",
             (int(user_id),),
         ).fetchall()
